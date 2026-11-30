@@ -6,7 +6,7 @@
 
 > [Telegram Group](https://t.me/gotelegrambotui)
 
-> Supports Bot API version: [10.4](https://core.telegram.org/bots/api#november-9-2026) from November 9, 2026
+> Supports Bot API version: [10.5](https://core.telegram.org/bots/api-changelog#november-22-2026) from November 22, 2026
 
 It's a Go zero-dependencies telegram bot framework
 
@@ -199,8 +199,8 @@ You can use all these methods as bot funcs. All methods have name like in offici
 
 `bot.SendMessage`, `bot.GetMe`, `bot.SendPhoto`, etc
 
-All methods have signature `(ctx context.Context, params <PARAMS>) (<response>, error)`.
-Except `GetMe`, `Close` and `Logout` which have no params
+Most methods take a context and a pointer to a parameters struct and return a response and an error.
+`GetMe`, `GetMeLegacy`, `Close`, and `Logout` take only a context.
 
 `<PARAMS>` is a struct with fields that corresponds to Telegram Bot API parameters.
 All Params structs have name like for corresponded methods, but with `Params` suffix.
@@ -212,6 +212,33 @@ You should pass params by pointer
 ```go
 bot.SendMessage(ctx, &bot.SendMessageParams{...})
 ```
+
+### Migrating to Bot API 10.5
+
+`b.GetMe(ctx)` now returns `*models.BotFullInfo`. Code that only reads `me.ID` or
+`me.Username` from an inferred result needs no changes. If you used
+`me.SupportInlineQueries`, use `me.SupportsInlineQueries` (with an **s** after `Support`).
+If a caller still needs `*models.User`, switch that call to `b.GetMeLegacy(ctx)`
+while migrating. The legacy method is deprecated.
+
+Expandable quotations in rich messages now contain blocks. Read `Blocks` on
+`models.RichBlockExpandableBlockQuotation`; the library no longer populates `Text`.
+To send a text quotation, put the rich text in a paragraph block:
+
+```go
+quote := models.InputRichBlockExpandableBlockQuotation{
+	Blocks: []models.InputRichBlock{{
+		Type: models.RichBlockTypeParagraph,
+		InputRichBlockParagraph: &models.InputRichBlockParagraph{
+			Text: models.RichText{PlainText: "Quoted text"},
+		},
+	}},
+}
+```
+
+Sending a nonzero `Text` with no blocks returns `Text is deprecated; use Blocks`
+before the request is sent. If both are set, only `Blocks` is used. Ordinary
+message text (`SendMessageParams.Text` and `models.Message.Text`) is unchanged.
 
 ## Options
 
@@ -234,7 +261,7 @@ b, err := bot.New("YOUR_BOT_TOKEN_FROM_BOTFATHER", opts...)
 - `WithDebugHandler(handler DebugHandler)` - add debug handler
 - `WithHTTPClient(pollTimeout time.Duration, client HttpClient)` - set custom http client
 - `WithServerURL(serverURL string)` - set server url
-- `WithSkipGetMe()` - skip call GetMe on bot init
+- `WithSkipGetMe()` - skip `GetMe` during initialization. Command handlers still match `/start`; to also match `/start@username` for the bot's primary or active usernames, call `GetMe` successfully first.
 - `WithAllowedUpdates(params AllowedUpdates)` - set [allowed_updates](https://core.telegram.org/bots/api#getupdates) for getUpdates method
 - `WithUpdatesChannelCap(cap int)` - set updates channel capacity, by default 1024
 - `WithWebhookSecretToken(webhookSecretToken string)` - set X-Telegram-Bot-Api-Secret-Token header sent from telegram servers to confirm validity of update
@@ -515,12 +542,77 @@ Validate request from Telegram Webapp
 
 https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app
 
-```go
-// get url values from request
-values := req.URL.Query()
+Load the bot token at startup.
 
-user, ok := bot.ValidateWebappRequest(values, os.Getenv("TELEGRAM_BOT_TOKEN"))
+```go
+token := os.Getenv("TELEGRAM_BOT_TOKEN")
+if token == "" {
+    log.Fatal("TELEGRAM_BOT_TOKEN is not set or empty")
+}
+```
+
+In the request handler, pass the decoded query values.
+
+```go
+user, ok := bot.ValidateWebappRequest(req.URL.Query(), token)
 if !ok {
+    http.Error(w, "Unauthorized", http.StatusUnauthorized)
+    return
+}
+log.Println(user.ID)
+```
+
+It returns only the user. Use `ValidateWebAppInitData` when the full init data is needed.
+
+### `ValidateWebAppInitData(initData, token string) (*WebAppInitData, error)`
+
+Parse the raw `Telegram.WebApp.initData` string and validate its hash with the bot token
+
+https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app
+
+```go
+data, err := bot.ValidateWebAppInitData(initData, token)
+if err == nil {
+    err = data.CheckAuthDate(time.Hour)
+}
+if errors.Is(err, bot.ErrorWebAppInitDataExpired) {
+    http.Error(w, "Expired", http.StatusUnauthorized)
+    return
+}
+if err != nil {
+    http.Error(w, "Unauthorized", http.StatusUnauthorized)
+    return
+}
+if data.User != nil {
+    log.Println(data.User.ID)
+}
+```
+
+### `ValidateWebAppInitDataSignature(initData string, botID int64, publicKey ed25519.PublicKey) (*WebAppInitData, error)`
+
+Parse the raw `Telegram.WebApp.initData` string and validate its Ed25519 signature, for a third party that has the bot ID but not the token
+
+The returned `Hash` is passed through without verification.
+
+https://core.telegram.org/bots/webapps#validating-data-for-third-party-use
+
+Decode the public key at startup.
+
+```go
+publicKey, err := hex.DecodeString(bot.WebAppPublicKeyHex)
+if err != nil {
+    panic(err)
+}
+```
+
+In the request handler, pass the raw init data and the decoded key.
+
+```go
+data, err := bot.ValidateWebAppInitDataSignature(initData, botID, publicKey)
+if err == nil {
+    err = data.CheckAuthDate(time.Hour)
+}
+if err != nil {
     http.Error(w, "Unauthorized", http.StatusUnauthorized)
     return
 }

@@ -30,9 +30,18 @@ type Middleware func(next HandlerFunc) HandlerFunc
 type HandlerFunc func(ctx context.Context, bot *Bot, update *models.Update)
 type MatchFunc func(update *models.Update) bool
 
-// Bot represents Telegram Bot main object
+// Bot is a Telegram bot client. It receives updates by polling or through a
+// webhook, runs middlewares and handlers for them, and provides methods for
+// Telegram API calls.
 type Bot struct {
 	lastUpdateID int64
+
+	// usernameMx guards usernames, an immutable snapshot from the last successful GetMe
+	// call for the bot the token belongs to. SetToken holds it while changing the
+	// token, so checking the bot ID and clearing the username happen together;
+	// other code still reads the token without it.
+	usernameMx sync.RWMutex
+	usernames  []string
 
 	url                string
 	token              string
@@ -117,9 +126,35 @@ func (b *Bot) ID() int64 {
 	return i
 }
 
-// SetToken sets the bot token
+// SetToken sets the bot token. If the token belongs to a different bot, by its
+// ID prefix, the usernames recorded by GetMe are cleared until GetMe succeeds
+// again. A new token for the same bot, as after revoking the old one, keeps them.
 func (b *Bot) SetToken(token string) {
+	b.usernameMx.Lock()
+	defer b.usernameMx.Unlock()
+	previousID := b.ID()
 	b.token = token
+	if b.ID() != previousID {
+		b.usernames = nil
+	}
+}
+
+// setUsernames records the usernames GetMe returned, unless the token now
+// belongs to another bot, as when it was switched during the request. The
+// token starts with the bot's ID, which GetMe returns as id.
+func (b *Bot) setUsernames(me *models.BotFullInfo) {
+	b.usernameMx.Lock()
+	defer b.usernameMx.Unlock()
+	if me.ID == b.ID() {
+		// GetMe returns me to the caller; don't share its mutable slice.
+		b.usernames = append([]string{me.Username}, me.ActiveUsernames...)
+	}
+}
+
+func (b *Bot) botUsernames() []string {
+	b.usernameMx.RLock()
+	defer b.usernameMx.RUnlock()
+	return b.usernames
 }
 
 // Token returns the bot token
