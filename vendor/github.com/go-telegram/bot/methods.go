@@ -30,10 +30,38 @@ func (b *Bot) DeleteWebhook(ctx context.Context, params *DeleteWebhookParams) (b
 }
 
 // GetMe https://core.telegram.org/bots/api#getme
-func (b *Bot) GetMe(ctx context.Context) (*models.User, error) {
-	result := &models.User{}
+// GetMe also records the bot's usernames when the returned bot is the one the
+// token belongs to, so a MatchTypeCommand or MatchTypeCommandStartOnly handler
+// for start also matches /start@bot_username.
+func (b *Bot) GetMe(ctx context.Context) (*models.BotFullInfo, error) {
+	result := &models.BotFullInfo{}
 	err := b.rawRequest(ctx, "getMe", nil, result)
+	if err == nil {
+		b.setUsernames(result)
+	}
 	return result, err
+}
+
+// GetMeLegacy returns the result of GetMe in the previous User format.
+//
+// Deprecated: Use GetMe.
+func (b *Bot) GetMeLegacy(ctx context.Context) (*models.User, error) {
+	me, err := b.GetMe(ctx)
+	return &models.User{
+		ID:                         me.ID,
+		IsBot:                      me.IsBot,
+		FirstName:                  me.FirstName,
+		Username:                   me.Username,
+		CanJoinGroups:              me.CanJoinGroups,
+		CanReadAllGroupMessages:    me.CanReadAllGroupMessages,
+		SupportInlineQueries:       me.SupportsInlineQueries,
+		CanConnectToBusiness:       me.CanConnectToBusiness,
+		HasTopicsEnabled:           me.HasTopicsEnabled,
+		AllowsUsersToCreateTopics:  me.AllowsUsersToCreateTopics,
+		CanManageBots:              me.CanManageBots,
+		SupportsJoinRequestQueries: me.SupportsJoinRequestQueries,
+		SupportsGuestQueries:       me.SupportsGuestQueries,
+	}, err
 }
 
 // Logout https://core.telegram.org/bots/api#logout
@@ -361,6 +389,20 @@ func (b *Bot) DeclineChatJoinRequest(ctx context.Context, params *DeclineChatJoi
 	return result, err
 }
 
+// AnswerChatJoinRequestQuery https://core.telegram.org/bots/api#answerchatjoinrequestquery
+func (b *Bot) AnswerChatJoinRequestQuery(ctx context.Context, params *AnswerChatJoinRequestQueryParams) (bool, error) {
+	var result bool
+	err := b.rawRequest(ctx, "answerChatJoinRequestQuery", params, &result)
+	return result, err
+}
+
+// SendChatJoinRequestWebApp https://core.telegram.org/bots/api#sendchatjoinrequestwebapp
+func (b *Bot) SendChatJoinRequestWebApp(ctx context.Context, params *SendChatJoinRequestWebAppParams) (bool, error) {
+	var result bool
+	err := b.rawRequest(ctx, "sendChatJoinRequestWebApp", params, &result)
+	return result, err
+}
+
 // SetChatPhoto https://core.telegram.org/bots/api#setchatphoto
 func (b *Bot) SetChatPhoto(ctx context.Context, params *SetChatPhotoParams) (bool, error) {
 	var result bool
@@ -582,6 +624,13 @@ func (b *Bot) GetUserChatBoosts(ctx context.Context, params *GetUserChatBoostsPa
 func (b *Bot) GetBusinessConnection(ctx context.Context, params *GetBusinessConnectionParams) (*models.BusinessConnection, error) {
 	result := &models.BusinessConnection{}
 	err := b.rawRequest(ctx, "getBusinessConnection", params, &result)
+	return result, err
+}
+
+// SetMySettings https://core.telegram.org/bots/api#setmysettings
+func (b *Bot) SetMySettings(ctx context.Context, params *SetMySettingsParams) (bool, error) {
+	var result bool
+	err := b.rawRequest(ctx, "setMySettings", params, &result)
 	return result, err
 }
 

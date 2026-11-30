@@ -275,9 +275,21 @@ type InputRichBlockBlockQuotation struct {
 
 // InputRichBlockExpandableBlockQuotation https://core.telegram.org/bots/api#inputrichblockexpandableblockquotation
 type InputRichBlockExpandableBlockQuotation struct {
-	Type   RichBlockType `json:"type"` // always "expandable_blockquote"
-	Text   RichText      `json:"text"`
-	Credit *RichText     `json:"credit,omitempty"`
+	Type   RichBlockType    `json:"type"` // always "expandable_blockquote"
+	Blocks []InputRichBlock `json:"blocks"`
+	Credit *RichText        `json:"credit,omitempty"`
+
+	// Deprecated: Use Blocks. Text is not decoded or sent.
+	Text RichText `json:"-"`
+}
+
+// MarshalJSON implements json.Marshaler.
+func (q InputRichBlockExpandableBlockQuotation) MarshalJSON() ([]byte, error) {
+	if err := checkExpandableBlockQuotationText(q.Text, len(q.Blocks)); err != nil {
+		return nil, err
+	}
+	type wire InputRichBlockExpandableBlockQuotation
+	return json.Marshal(wire(q))
 }
 
 // InputRichBlockPullQuotation https://core.telegram.org/bots/api#inputrichblockpullquotation
